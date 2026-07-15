@@ -1,9 +1,11 @@
-const fs = require('fs');
+const fs   = require('fs');
+const https = require('https');
 
 // ── Config ──────────────────────────────────────────────
-const ENDPOINT = 'https://playloutlaws.fun/api/submit';
+const HOST     = 'playloutlaws.fun';
+const PATH     = '/api/submit';
 const TASKS    = ['follow', 'like', 'repost', 'reply'];
-const DELAY_MS = 2000; // delay antar akun (ms)
+const DELAY_MS = 2000;
 // ────────────────────────────────────────────────────────
 
 function readLines(file) {
@@ -11,23 +13,33 @@ function readLines(file) {
   return fs.readFileSync(file, 'utf8').split('\n').map(l => l.trim()).filter(Boolean);
 }
 
-async function submit(address, handle, idx, total) {
-  const body = JSON.stringify({ address, handle, tasks: TASKS, website: '' });
-  const res  = await fetch(ENDPOINT, {
-    method:  'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Accept':       '*/*',
-      'Origin':       'https://playloutlaws.fun',
-      'Referer':      'https://playloutlaws.fun/',
-      'User-Agent':   'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/116.0.0.0 Mobile Safari/537.36',
-    },
-    body,
+function post(address, handle) {
+  return new Promise((resolve, reject) => {
+    const body = JSON.stringify({ address, handle, tasks: TASKS, website: '' });
+    const opts = {
+      hostname: HOST,
+      path:     PATH,
+      method:   'POST',
+      headers: {
+        'Content-Type':   'application/json',
+        'Content-Length': Buffer.byteLength(body),
+        'Accept':         '*/*',
+        'Origin':         `https://${HOST}`,
+        'Referer':        `https://${HOST}/`,
+        'User-Agent':     'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/116.0.0.0 Mobile Safari/537.36',
+      },
+    };
+    const req = https.request(opts, res => {
+      let raw = '';
+      res.on('data', c => raw += c);
+      res.on('end', () => {
+        try { resolve(JSON.parse(raw)); } catch { resolve({ ok: false, error: raw }); }
+      });
+    });
+    req.on('error', reject);
+    req.write(body);
+    req.end();
   });
-  const data = await res.json();
-  const status = data.ok ? '✅ OK' : `❌ ${data.error || JSON.stringify(data)}`;
-  console.log(`[${idx}/${total}] ${handle} | ${address.slice(0,10)}... → ${status}`);
-  return data;
 }
 
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
@@ -37,17 +49,19 @@ async function main() {
   const handles = readLines('handle.txt');
 
   if (wallets.length !== handles.length) {
-    console.error(`[!] Jumlah wallet (${wallets.length}) ≠ handle (${handles.length})`);
+    console.error(`[!] Jumlah wallet (${wallets.length}) != handle (${handles.length})`);
     process.exit(1);
   }
 
   const total = wallets.length;
-  console.log(`\n🚀 Playloutlaws Submit Bot — ${total} akun\n`);
+  console.log(`\n Playloutlaws Submit Bot - ${total} akun\n`);
 
   let ok = 0, fail = 0;
   for (let i = 0; i < total; i++) {
     try {
-      const data = await submit(wallets[i], handles[i], i + 1, total);
+      const data = await post(wallets[i], handles[i]);
+      const status = data.ok ? 'OK' : `FAIL: ${data.error || JSON.stringify(data)}`;
+      console.log(`[${i+1}/${total}] ${handles[i]} | ${wallets[i].slice(0,10)}... -> ${status}`);
       data.ok ? ok++ : fail++;
     } catch (e) {
       console.log(`[${i+1}/${total}] ERROR: ${e.message}`);
@@ -56,7 +70,7 @@ async function main() {
     if (i < total - 1) await sleep(DELAY_MS);
   }
 
-  console.log(`\n📊 Selesai — ✅ ${ok} berhasil | ❌ ${fail} gagal`);
+  console.log(`\nSelesai - OK: ${ok} | Gagal: ${fail}`);
 }
 
 main();
